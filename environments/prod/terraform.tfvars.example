@@ -1,6 +1,12 @@
-snowflake_organization_name = " "
-snowflake_account_name      = " "
-snowflake_region            = " "
-snowflake_user     = " "      # Usuario con SYSADMIN/ACCOUNTADMIN
-snowflake_password = " "     # Mejor: export TF_VAR_snowflake_password=...
-snowflake_role     = " "        # Role con permisos para crear DB, roles, etc.
+snowflake_organization_name = "MIORG"
+snowflake_account_name      = "MICUENTA"
+snowflake_region            = "" # Vacío cuando usas organización + cuenta
+snowflake_user              = "SVC_TERRAFORM"
+snowflake_role              = "ACCOUNTADMIN" # Crea roles, usuarios y políticas de cuenta
+
+# Llave privada (recomendado): no la escribas aquí, usa variables de entorno
+#   export TF_VAR_snowflake_private_key="$(cat terraform.p8)"
+snowflake_authenticator     = "SNOWFLAKE_JWT"
+
+# Contraseña: solo si aún la usas, deja vacío snowflake_authenticator y exporta
+#   export TF_VAR_snowflake_password=...

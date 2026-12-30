@@ -10,8 +10,8 @@
 # =============================================================================
 
 locals {
-  security_db_name   = "ONBOARDING_SECURITY_${var.ambiente}"
-  security_schema    = "POLICIES"
+  security_db_name = "ONBOARDING_SECURITY_${var.ambiente}"
+  security_schema  = "POLICIES"
 }
 
 # -----------------------------------------------------------------------------
@@ -44,15 +44,15 @@ resource "snowflake_password_policy" "onboarding" {
   schema   = snowflake_schema.policies.name
   name     = var.password_policy_name
 
-  min_length          = var.min_length
+  min_length           = var.min_length
   min_upper_case_chars = var.min_upper_case_chars
   min_lower_case_chars = var.min_lower_case_chars
   min_numeric_chars    = var.min_numeric_chars
   min_special_chars    = var.min_special_chars
-  max_retries       = var.max_retries
-  lockout_time_mins  = var.lockout_time_mins
-  # password_history no está soportado en este provider; historial se puede configurar vía SQL si se necesita
-  comment = "Política de contraseña para onboarding: min 12 caracteres, may/min/num/special, 5 intentos"
+  max_retries          = var.max_retries
+  lockout_time_mins    = var.lockout_time_mins
+  history              = var.password_history
+  comment              = "Política de contraseña para onboarding: min 12 caracteres, may/min/num/special, 5 intentos, historial de 5"
 }
 
 # -----------------------------------------------------------------------------
@@ -72,15 +72,17 @@ resource "snowflake_account_password_policy_attachment" "default" {
 # NOTA SOBRE MFA (Authentication Policy)
 # -----------------------------------------------------------------------------
 # En Snowflake, MFA se controla con "Authentication Policies" (CREATE AUTHENTICATION POLICY).
-# El provider Terraform Snowflake-Labs 0.87 puede no incluir aún el recurso
-# snowflake_authentication_policy. Para activar MFA obligatorio:
+# Este proyecto no la crea: exigir MFA a toda la cuenta puede dejar fuera a quien
+# no se haya inscrito, incluido el usuario que ejecuta Terraform. Conviene hacerlo
+# a mano, con otra sesión de ACCOUNTADMIN abierta y probando antes con un usuario:
 #
-# 1. En la UI: Account -> Security -> Authentication Policy -> Create.
-# 2. Configurar MFA_ENROLLMENT = 'REQUIRED'.
-# 3. O vía SQL (ejecutar como ACCOUNTADMIN):
-#    CREATE AUTHENTICATION POLICY ONBOARDING_MFA_POLICY
+#    CREATE AUTHENTICATION POLICY ONBOARDING_SECURITY_DEV.POLICIES.ONBOARDING_MFA_POLICY
 #      MFA_ENROLLMENT = 'REQUIRED';
-#    ALTER ACCOUNT SET AUTHENTICATION_POLICY = ONBOARDING_MFA_POLICY;
+#    ALTER USER <usuario_de_prueba>
+#      SET AUTHENTICATION POLICY ONBOARDING_SECURITY_DEV.POLICIES.ONBOARDING_MFA_POLICY;
+#    -- Cuando la prueba funcione:
+#    ALTER ACCOUNT
+#      SET AUTHENTICATION POLICY ONBOARDING_SECURITY_DEV.POLICIES.ONBOARDING_MFA_POLICY;
 #
 # Cómo el usuario activa MFA: Snowsight -> Profile -> Security -> Multi-Factor Auth -> Enroll.
 # APRENDE MÁS: https://docs.snowflake.com/en/user-guide/security-mfa

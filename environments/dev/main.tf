@@ -28,7 +28,9 @@ provider "snowflake" {
   host          = var.snowflake_host != "" ? var.snowflake_host : null
   insecure_mode = var.snowflake_insecure_mode
   user          = var.snowflake_user
-  password      = var.snowflake_password
+  password      = var.snowflake_password != "" ? var.snowflake_password : null
+  authenticator = var.snowflake_authenticator != "" ? var.snowflake_authenticator : null
+  private_key   = var.snowflake_private_key != "" ? var.snowflake_private_key : null
   role          = var.snowflake_role
 }
 
@@ -113,13 +115,24 @@ locals {
     FR_DATA_ANALYST  = ["OR_WRITE_ERP_FINANCE_DEV", "OR_WRITE_CRM_CUSTOMERS_DEV", "OR_WRITE_SCM_LOGISTICS_DEV"]
     FR_DATA_ENGINEER = ["OR_ADMIN_ERP_FINANCE_DEV", "OR_ADMIN_CRM_CUSTOMERS_DEV", "OR_ADMIN_SCM_LOGISTICS_DEV"]
     FR_DATA_ADMIN    = ["OR_ADMIN_ERP_FINANCE_DEV", "OR_ADMIN_CRM_CUSTOMERS_DEV", "OR_ADMIN_SCM_LOGISTICS_DEV"]
-    FR_READONLY      = [] # En DEV no hay datos "solo PROD"; opcional dar OR_READ_*_DEV para pruebas
+    # Finanzas modifica lo suyo y consulta los clientes
+    FR_FINANZAS = ["OR_WRITE_ERP_FINANCE_DEV", "OR_READ_CRM_CUSTOMERS_DEV"]
+    FR_READONLY = [] # En DEV no hay datos "solo PROD"; opcional dar OR_READ_*_DEV para pruebas
+  }
+
+  # Warehouses por perfil. READONLY usa ANALYTICS_DEV porque es su warehouse por defecto.
+  functional_role_warehouses = {
+    FR_DATA_ANALYST  = ["ANALYTICS"]
+    FR_DATA_ENGINEER = ["INGESTION", "ANALYTICS"]
+    FR_DATA_ADMIN    = ["INGESTION", "ANALYTICS", "ADMIN"]
+    FR_FINANZAS      = ["ANALYTICS"]
+    FR_READONLY      = ["ANALYTICS"]
   }
 
   warehouse_config = {
-    INGESTION = { size = "X-SMALL", auto_suspend = 60,  comment = "Cargas ETL - Onboarding" }
-    ANALYTICS =  { size = "X-SMALL", auto_suspend = 120, comment = "Consultas y dashboards - Onboarding" }
-    ADMIN     =  { size = "X-SMALL", auto_suspend = 30,  comment = "Tareas administrativas - Onboarding" }
+    INGESTION = { size = "X-SMALL", auto_suspend = 60, comment = "Cargas ETL - Onboarding" }
+    ANALYTICS = { size = "X-SMALL", auto_suspend = 120, comment = "Consultas y dashboards - Onboarding" }
+    ADMIN     = { size = "X-SMALL", auto_suspend = 30, comment = "Tareas administrativas - Onboarding" }
   }
 }
 
@@ -129,30 +142,30 @@ locals {
 module "database_erp" {
   source = "../../modules/database"
 
-  dominio     = "ERP"
-  ambiente    = local.ambiente
-  schema_name = "FINANCE"
-  comment     = "ERP - Finanzas - Onboarding"
+  dominio       = "ERP"
+  ambiente      = local.ambiente
+  schema_name   = "FINANCE"
+  comment       = "ERP - Finanzas - Onboarding"
   tables_config = local.erp_tables
 }
 
 module "database_crm" {
   source = "../../modules/database"
 
-  dominio     = "CRM"
-  ambiente    = local.ambiente
-  schema_name = "CUSTOMERS"
-  comment     = "CRM - Clientes - Onboarding"
+  dominio       = "CRM"
+  ambiente      = local.ambiente
+  schema_name   = "CUSTOMERS"
+  comment       = "CRM - Clientes - Onboarding"
   tables_config = local.crm_tables
 }
 
 module "database_scm" {
   source = "../../modules/database"
 
-  dominio     = "SCM"
-  ambiente    = local.ambiente
-  schema_name = "LOGISTICS"
-  comment     = "SCM - Logística - Onboarding"
+  dominio       = "SCM"
+  ambiente      = local.ambiente
+  schema_name   = "LOGISTICS"
+  comment       = "SCM - Logística - Onboarding"
   tables_config = local.scm_tables
 }
 
@@ -172,10 +185,10 @@ module "warehouse" {
 module "security" {
   source = "../../modules/security"
 
-  ambiente       = local.ambiente
+  ambiente         = local.ambiente
   password_history = 5
-  max_retries    = 5
-  min_length     = 12
+  max_retries      = 5
+  min_length       = 12
 }
 
 # -----------------------------------------------------------------------------
@@ -205,12 +218,13 @@ module "rbac" {
       table_names   = module.database_scm.table_names
     }
   ]
-  warehouse_names   = module.warehouse.warehouse_names
-  functional_roles  = local.functional_roles_dev
+  warehouse_names            = module.warehouse.warehouse_names
+  functional_roles           = local.functional_roles_dev
+  functional_role_warehouses = local.functional_role_warehouses
   users = [
-    { login_name = "U_ANA_GARCIA",    default_role = "FR_DATA_ANALYST",  default_warehouse = module.warehouse.warehouse_names["ANALYTICS"], comment = "Onboarding: Analista de datos - ejemplo" },
-    { login_name = "U_CARLOS_LOPEZ",  default_role = "FR_DATA_ENGINEER", default_warehouse = module.warehouse.warehouse_names["INGESTION"], comment = "Onboarding: Ingeniero de datos - ejemplo" },
-    { login_name = "U_MARIA_TORRES",  default_role = "FR_DATA_ADMIN",    default_warehouse = module.warehouse.warehouse_names["ADMIN"], comment = "Onboarding: Admin datos - ejemplo" },
-    { login_name = "U_PEDRO_RAMIREZ", default_role = "FR_READONLY",      default_warehouse = module.warehouse.warehouse_names["ANALYTICS"], comment = "Onboarding: Solo lectura - ejemplo" }
+    { login_name = "U_ANA_GARCIA", default_role = "FR_DATA_ANALYST", default_warehouse = module.warehouse.warehouse_names["ANALYTICS"], comment = "Onboarding: Analista de datos - ejemplo" },
+    { login_name = "U_CARLOS_LOPEZ", default_role = "FR_DATA_ENGINEER", default_warehouse = module.warehouse.warehouse_names["INGESTION"], comment = "Onboarding: Ingeniero de datos - ejemplo" },
+    { login_name = "U_MARIA_TORRES", default_role = "FR_DATA_ADMIN", default_warehouse = module.warehouse.warehouse_names["ADMIN"], comment = "Onboarding: Admin datos - ejemplo" },
+    { login_name = "U_PEDRO_RAMIREZ", default_role = "FR_READONLY", default_warehouse = module.warehouse.warehouse_names["ANALYTICS"], comment = "Onboarding: Solo lectura - ejemplo" }
   ]
 }

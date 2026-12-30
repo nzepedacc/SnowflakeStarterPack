@@ -3,7 +3,7 @@
 # =============================================================================
 # Este archivo centraliza las restricciones de versión. Los environments
 # pueden incluir este archivo o declarar su propio required_providers.
-# Se usa ~> 0.87 para permitir parches (0.87.x) sin saltar a 0.88.
+# ~> 0.87 permite cualquier 0.x desde la 0.87 (hoy se resuelve a 0.100.x), sin pasar a la 1.0.
 #
 # APRENDE MÁS (Terraform): https://developer.hashicorp.com/terraform/language/expressions/version-constraints
 # APRENDE MÁS (Provider Snowflake): https://registry.terraform.io/providers/Snowflake-Labs/snowflake/latest/docs

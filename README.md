@@ -107,11 +107,13 @@ Si diéramos a cada persona permisos directos sobre cada tabla, en cuanto haya 5
 En este proyecto usamos dos capas:
 
 1. **Object Roles (OR_*)** — Atados a **un schema concreto** (ej. solo `ERP_DEV.FINANCE`). Definen *qué* se puede hacer ahí: leer, escribir o administrar.
-2. **Functional Roles (FR_*)** — Atados al **perfil del usuario** (analista, ingeniero, admin, solo lectura). Agrupan varios object roles.
+2. **Functional Roles (FR_*)** — Atados al **perfil del usuario** (analista, ingeniero, admin, finanzas, solo lectura). Agrupan varios object roles.
 
 **Flujo:** Usuario → tiene un Functional Role → ese FR “hereda” Object Roles → así el usuario termina con permisos sobre bases/schemas/tablas concretas.
 
 **Beneficio:** Cambias permisos en el role y todos los usuarios con ese role se actualizan; no tocas usuario por usuario.
+
+**La dirección importa:** `GRANT ROLE A TO ROLE B` significa que **B hereda los permisos de A**. Por eso `OR_READ` se otorga a `OR_WRITE`, y `OR_WRITE` a `OR_ADMIN`. Al revés, quien solo debía leer terminaría con permisos de administrador, y ni Terraform ni Snowflake darían un error. En la sección 4.4 está cómo comprobarlo.
 
 ---
 
@@ -151,12 +153,14 @@ Aquí es donde suele haber más dudas. En Snowflake hay dos tipos de “polític
 
 **A quién afecta:** Puede ser la cuenta entera (todos los usuarios) o usuarios concretos, según cómo la configures.
 
-**Qué hacemos en este proyecto:** El código Terraform **no crea** la Authentication Policy (el provider puede no exponerla aún). En el módulo `security` está **documentado** cómo activar MFA:
+**Qué hacemos en este proyecto:** El código Terraform **no crea** la Authentication Policy a propósito: exigir MFA a toda la cuenta puede dejar fuera a quien no se haya inscrito, incluido el usuario que ejecuta Terraform. En el módulo `security` está **documentado** cómo activarla a mano:
 
 - **Desde la UI:** Admin → Security → Authentication Policy → crear política con MFA obligatorio.
 - **Desde SQL (ACCOUNTADMIN):**  
   `CREATE AUTHENTICATION POLICY ... MFA_ENROLLMENT = 'REQUIRED';`  
-  y asociarla a la cuenta.
+  Pruébala con un usuario (`ALTER USER ... SET AUTHENTICATION POLICY ...`) antes de asociarla a la cuenta (`ALTER ACCOUNT SET AUTHENTICATION POLICY ...`).
+
+**Ten en cuenta:** Snowflake está retirando por fases el acceso solo con contraseña. Las personas necesitan un segundo factor y los procesos automáticos deben usar llave, OAuth u otro método sin contraseña. Revisa las fechas vigentes en la [documentación de Snowflake](https://docs.snowflake.com/en/user-guide/security-mfa-rollout).
 
 **Cómo un usuario activa su MFA:** En Snowsight: perfil (arriba derecha) → **Security** → **Multi-Factor Auth** → **Enroll** y seguir los pasos (app autenticadora, etc.).
 
@@ -208,7 +212,7 @@ La siguiente figura resume la jerarquía que creamos: cuentas → bases por domi
                                               │
                     Object Roles (por schema): OR_READ_* | OR_WRITE_* | OR_ADMIN_*
                                               │
-                    Functional Roles: FR_DATA_ANALYST | FR_DATA_ENGINEER | FR_DATA_ADMIN | FR_READONLY
+                    Functional Roles: FR_DATA_ANALYST | FR_DATA_ENGINEER | FR_DATA_ADMIN | FR_FINANZAS | FR_READONLY
                                               │
                     Usuarios ejemplo: U_ANA_GARCIA | U_CARLOS_LOPEZ | U_MARIA_TORRES | U_PEDRO_RAMIREZ
 ```
@@ -223,8 +227,8 @@ Cada **schema** de negocio tiene tres roles asociados. Así podemos dar “solo 
 
 | Role (ejemplo)           | Privilegios sobre ese schema |
 |--------------------------|------------------------------|
-| **OR_READ_…**            | USAGE en database y schema; **SELECT** en todas las tablas del schema. |
-| **OR_WRITE_…**           | Todo lo de READ + **INSERT, UPDATE, DELETE** en las tablas. |
+| **OR_READ_…**            | USAGE en database y schema; **SELECT** en todas las tablas del schema, y en las tablas y vistas que se creen después. |
+| **OR_WRITE_…**           | Todo lo de READ + **INSERT, UPDATE, DELETE** en las tablas, también en las futuras. |
 | **OR_ADMIN_…**           | Todo lo de WRITE + **CREATE TABLE / VIEW / STAGE** en el schema, **MODIFY** en la database, **USAGE** en el warehouse de administración. |
 
 **Cuándo “se aplican”:** Cada vez que un usuario (a través de un role que tenga uno de estos OR_*) intenta hacer una operación sobre esa base/schema/tabla. Snowflake comprueba si el role activo del usuario tiene el privilegio necesario.
@@ -233,7 +237,7 @@ Cada **schema** de negocio tiene tres roles asociados. Así podemos dar “solo 
 
 ## 4.2 Functional Roles (FR_*): el perfil del usuario
 
-Los Functional Roles **no tienen privilegios directos**; “heredan” Object Roles. Así, un solo FR agrupa varios OR_* y refleja el puesto o responsabilidad (analista, ingeniero, admin, solo lectura).
+Los Functional Roles **heredan** Object Roles para acceder a los datos. Su único privilegio directo es el uso de warehouses (ver tabla de abajo). Así, un solo FR agrupa varios OR_* y refleja el puesto o responsabilidad (analista, ingeniero, admin, solo lectura).
 
 **Resumen por ambiente:**
 
@@ -243,12 +247,29 @@ Los Functional Roles **no tienen privilegios directos**; “heredan” Object Ro
 | Functional Role   | En DEV / UAT (qué object roles hereda) | En PROD (qué object roles hereda) | Uso típico |
 |------------------|----------------------------------------|-----------------------------------|------------|
 | **FR_DATA_ANALYST**  | OR_WRITE en todos los schemas          | OR_READ en todos los schemas       | Analistas que en prod solo consultan; en dev/uat pueden cargar datos de prueba. |
-| **FR_DATA_ENGINEER** | OR_ADMIN en todos los schemas          | OR_WRITE en todos los schemas      | Ingenieros que en prod solo modifican datos/ETL; en dev/uat pueden crear tablas. |
+| **FR_DATA_ENGINEER** | OR_ADMIN en todos los schemas          | OR_WRITE en CUSTOMERS y LOGISTICS; OR_READ en FINANCE | Ingenieros que en prod solo modifican datos/ETL; en dev/uat pueden crear tablas. |
 | **FR_DATA_ADMIN**    | OR_ADMIN en todos                      | OR_ADMIN en todos                  | Administradores de datos; acceso completo y a todos los warehouses. |
+| **FR_FINANZAS**      | OR_WRITE en FINANCE y OR_READ en CUSTOMERS | OR_WRITE en FINANCE y OR_READ en CUSTOMERS | Equipo de Finanzas: modifica sus datos y consulta los clientes. |
 | **FR_READONLY**      | (opcional: OR_READ en dev/uat)         | OR_READ en todos los schemas       | Ejecutivos o stakeholders que solo consultan reportes en prod. |
 
+**Finanzas:** pidió que solo su equipo modifique sus datos. Por eso, en PROD solo `FR_FINANZAS` y `FR_DATA_ADMIN` pueden modificar FINANCE. Las cargas automáticas hacia ese schema deben usar un usuario de servicio con un role propio que reciba `OR_WRITE_ERP_FINANCE_PROD`; este proyecto no lo crea.
+
+**SYSADMIN:** recibe todos los FR_*, como recomienda Snowflake, para poder administrar lo que creen los demás roles. También hereda su acceso a los datos, así que conviene asignarlo a pocas personas.
+
+**Warehouses que puede usar cada perfil:** leer una tabla exige dos permisos, SELECT sobre la tabla y USAGE sobre un warehouse que ejecute la consulta.
+
+| Functional Role | Warehouses |
+|---|---|
+| **FR_DATA_ANALYST** | ANALYTICS |
+| **FR_DATA_ENGINEER** | INGESTION y ANALYTICS (y ADMIN en DEV/UAT, por heredar OR_ADMIN) |
+| **FR_DATA_ADMIN** | INGESTION, ANALYTICS y ADMIN |
+| **FR_FINANZAS** | ANALYTICS |
+| **FR_READONLY** | ANALYTICS en DEV y PROD |
+
+Se configura en `functional_role_warehouses`, en el `main.tf` de cada ambiente.
+
 **Flujo concreto:**  
-Usuario `U_ANA_GARCIA` tiene role por defecto `FR_DATA_ANALYST`. En PROD, ese FR tiene asignados los roles `OR_READ_ERP_FINANCE_PROD`, `OR_READ_CRM_CUSTOMERS_PROD`, `OR_READ_SCM_LOGISTICS_PROD`. Por tanto, Ana puede hacer **solo SELECT** en esas bases/schemas/tablas, usando el warehouse que tenga por defecto.
+Usuario `U_ANA_GARCIA` tiene role por defecto `FR_DATA_ANALYST`. En PROD, ese FR tiene asignados los roles `OR_READ_ERP_FINANCE_PROD`, `OR_READ_CRM_CUSTOMERS_PROD`, `OR_READ_SCM_LOGISTICS_PROD`. Por tanto, Ana puede hacer **solo SELECT** en esas bases/schemas/tablas, usando `WH_ANALYTICS_PROD`. Su warehouse por defecto es el de DEV; en PROD lo elige con `USE WAREHOUSE WH_ANALYTICS_PROD;`.
 
 ---
 
@@ -271,6 +292,12 @@ Todos se crean con **must_change_password = true** para que el primer login sea 
 - **SQL (ACCOUNTADMIN):** `ALTER USER U_PEDRO_RAMIREZ SET PASSWORD = 'UnaContraseñaTemporal1!';`
 
 En el **primer login** Snowflake pedirá al usuario cambiar la contraseña; la nueva debe cumplir la Password Policy.
+
+---
+
+## 4.4 Comprobar que los permisos hacen lo que crees
+
+Un `apply` sin errores solo dice que Terraform ejecutó los comandos, no que el acceso sea el correcto. Después de aplicar, ejecuta `scripts/verificar_permisos.sql` con ACCOUNTADMIN. Revisa la herencia de los roles y prueba cada perfil: lo que debe funcionar y, sobre todo, **lo que debe fallar**.
 
 ---
 
@@ -308,7 +335,7 @@ Todo en **mayúsculas** para objetos Snowflake (estándar común y legibilidad e
 
 ## 6.2 Cuenta Snowflake
 
-Necesitas una **cuenta Snowflake** (trial o estándar) y un **usuario con rol SYSADMIN o ACCOUNTADMIN** para poder crear bases de datos, roles, warehouses y usuarios. Sin ese rol, Terraform no podrá aplicar los cambios.
+Necesitas una **cuenta Snowflake** (trial o estándar) y un **usuario con rol ACCOUNTADMIN**. SYSADMIN no alcanza: puede crear bases y warehouses, pero no roles, usuarios ni la política de contraseña de la cuenta. En un equipo real conviene crear un role propio para Terraform solo con los privilegios que necesita.
 
 ---
 
@@ -319,18 +346,36 @@ Terraform se conecta con **organización + cuenta** (recomendado) o **account** 
 **Formato recomendado (cuentas con organización):**
 
 1. **Organization name y Account name**  
-   En **Snowsight:** Admin → **Accounts**. Si tu identificador es tipo `ORG.CUENTA` (ej. `LCMSCLG.WAC97526`):  
-   - `snowflake_organization_name` = primera parte (ej. `LCMSCLG`)  
-   - `snowflake_account_name` = segunda parte (ej. `WAC97526`)  
+   En **Snowsight:** Admin → **Accounts**. Si tu identificador es tipo `ORG.CUENTA` (ej. `MIORG.MICUENTA`):  
+   - `snowflake_organization_name` = primera parte (ej. `MIORG`)  
+   - `snowflake_account_name` = segunda parte (ej. `MICUENTA`)  
    - Deja `snowflake_region` **vacío** cuando usas org+account (la URL es `org-account.snowflakecomputing.com` sin región). Si pones región y da error 404, quítala.
 
 2. **Usuario y contraseña**  
-   Usuario con SYSADMIN o ACCOUNTADMIN. Para no guardar la contraseña en disco:  
+   Usuario con ACCOUNTADMIN. Snowflake está retirando el acceso solo con contraseña, así que para Terraform usa un **usuario de servicio con llave** (ver abajo). Si aún usas contraseña, no la guardes en disco:  
    `export TF_VAR_snowflake_password="tu_password"`  
    y no la incluyas en `terraform.tfvars`.
 
 3. **Role**  
-   El role con el que Terraform ejecutará (por defecto `SYSADMIN`).
+   El role con el que Terraform ejecutará. Para este proyecto, `ACCOUNTADMIN`.
+
+4. **Llave privada (recomendado)**  
+   Genera el par de llaves y asigna la pública a un usuario de servicio:  
+   ```bash
+   openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out terraform.p8 -nocrypt
+   openssl rsa -in terraform.p8 -pubout -out terraform.pub
+   ```  
+   ```sql
+   CREATE USER SVC_TERRAFORM TYPE = SERVICE RSA_PUBLIC_KEY = '<contenido de terraform.pub, sin encabezados>';
+   GRANT ROLE ACCOUNTADMIN TO USER SVC_TERRAFORM;
+   ```  
+   Luego, antes de ejecutar Terraform:  
+   ```bash
+   export TF_VAR_snowflake_user="SVC_TERRAFORM"
+   export TF_VAR_snowflake_authenticator="SNOWFLAKE_JWT"
+   export TF_VAR_snowflake_private_key="$(cat terraform.p8)"
+   ```  
+   Deja la contraseña vacía. El `.gitignore` ya excluye los archivos `.p8`, pero guárdalos fuera del repositorio.
 
 **Opcionales:** `snowflake_host` (host completo si falla la URL por defecto), `snowflake_insecure_mode = true` solo para pruebas locales si hay error de certificado TLS (no usar en producción).
 
@@ -362,7 +407,7 @@ Orden recomendado: **DEV → UAT → PROD**.
 terraform init
 ```
 
-Descarga el provider **Snowflake-Labs/snowflake** (versión ~> 0.87 en cada módulo; puede resolverse a 0.100.x). Cada módulo declara `required_providers` para evitar que Terraform busque el provider antiguo `hashicorp/snowflake`. Solo hace falta una vez (o al cambiar de provider/versión).
+Descarga el provider **Snowflake-Labs/snowflake** (versión `~> 0.87` en cada módulo, que se resuelve a 0.100.x). Las versiones nuevas del provider se publican como `snowflakedb/snowflake`; migrar desde esta requiere seguir su guía, versión por versión. Cada módulo declara `required_providers` para evitar que Terraform busque el provider antiguo `hashicorp/snowflake`. Solo hace falta una vez (o al cambiar de provider/versión).
 
 ### Paso 3: Configurar variables
 
@@ -438,7 +483,7 @@ Luego: `terraform plan` y `terraform apply` en ese ambiente.
 
 | Problema | Qué suele pasar | Qué hacer |
 |----------|------------------|-----------|
-| `Invalid identifier` / `object does not exist` | El role con el que Terraform se conecta no tiene privilegios sobre ese objeto. | Conecta con un usuario que tenga SYSADMIN o ACCOUNTADMIN. |
+| `Invalid identifier` / `object does not exist` | El role con el que Terraform se conecta no tiene privilegios sobre ese objeto. | Conecta con un usuario que tenga ACCOUNTADMIN. |
 | Error de certificado TLS (`certificate is valid for ... not ORG.ACCOUNT.snowflakecomputing.com`) | La URL con formato org.cuenta tiene dos niveles y el cert no la cubre. | Usa `snowflake_organization_name` + `snowflake_account_name` (sin región), o `snowflake_host` con el host correcto; o en dev local `snowflake_insecure_mode = true` (solo pruebas). |
 | 404 al conectar (`failed to auth ... HTTP: 404`) | La URL construida no es la correcta para tu cuenta. | Con org+account deja `snowflake_region` vacío (la URL debe ser `org-account.snowflakecomputing.com`). Si usas account legacy, prueba con `snowflake_region` (ej. `us-east-1`). |
 | `Object 'FR_DATA_ANALYST' already exists` / `Object 'U_ANA_GARCIA' already exists` | UAT o PROD en la **misma cuenta** que DEV intentan crear otra vez roles o usuarios de cuenta. | En UAT y PROD el código ya usa `create_functional_roles_and_users = false`. Ejecuta **DEV primero**, luego UAT y PROD. |
@@ -446,7 +491,8 @@ Luego: `terraform plan` y `terraform apply` en ese ambiente.
 | Password policy / attachment ya existe | La política o su asociación a la cuenta ya fue creada (por otro apply o por la UI). | Revisa en la UI; si quieres que Terraform la gestione, `terraform state rm ...` del recurso que corresponda y vuelve a aplicar (con cuidado en prod). |
 | `Invalid character` / `;` en variables.tf | En HCL (Terraform) no se usan `;` para separar argumentos. | Escribe cada variable en bloque multilínea; separa argumentos con nueva línea, no con punto y coma. |
 | `snowflake_role` no existe / usar `snowflake_account_role` | En versiones nuevas del provider el recurso pasó a llamarse `snowflake_account_role`. | El código ya usa `snowflake_account_role`. Si usas provider muy antiguo, actualiza a ~> 0.87. |
-| Error al asignar role a usuario (`snowflake_grant_account_role`) | Semántica del recurso: `role_name` = role que se otorga, `user_name` = usuario (grantee). | El código ya usa `user_name` para grants a usuarios. Para grants role→role: `parent_role_name` = role que se otorga, `role_name` = grantee. |
+| Error al asignar role a usuario (`snowflake_grant_account_role`) | Semántica del recurso: `role_name` = role que se otorga; quien lo recibe va en `user_name` o en `parent_role_name`. | Para grants role→role: `role_name` = role que se otorga, `parent_role_name` = role que lo recibe y hereda. Invertirlos no da error, pero cambia quién puede hacer qué. |
+| `No active warehouse selected` o sin permisos sobre el warehouse | El role tiene SELECT, pero no USAGE sobre el warehouse que intenta usar. | Revisa `functional_role_warehouses` en ese ambiente y elige uno permitido con `USE WAREHOUSE`. |
 | State bloqueado o conflictos | Dos `apply` a la vez o state corrupto. | No ejecutes dos applies simultáneos en el mismo directorio; con backend remoto, revisa el bloqueo en el backend. |
 | Plan muestra "X to destroy, X to add" sin tocar código | Cambios previos en el código (p. ej. orden de argumentos en grants, o `count` en un recurso) hacen que Terraform vea recurso “nuevo” y destruya el “viejo”. | Es esperado tras una corrección; el resultado en Snowflake es el mismo. En el siguiente `plan` sin cambios de código deberías ver "No changes." |
 
@@ -459,7 +505,7 @@ Luego: `terraform plan` y `terraform apply` en ese ambiente.
 - **Schema:** Dentro de una database, agrupa tablas, vistas, stages, etc.  
 - **Warehouse:** Recurso de cómputo que ejecuta queries; consume créditos cuando está activo.  
 - **Object Role (OR_*):** Role con privilegios sobre objetos concretos (database, schema, tablas); atado a un dominio/schema/ambiente.  
-- **Functional Role (FR_*):** Role que agrupa uno o más object roles; se asocia al perfil del usuario (analista, ingeniero, admin, solo lectura).  
+- **Functional Role (FR_*):** Role que agrupa uno o más object roles; se asocia al perfil del usuario (analista, ingeniero, admin, finanzas, solo lectura).  
 - **Grant:** Asignación de un privilegio a un role, o de un role a un usuario u otro role.  
 - **Password Policy:** Reglas que Snowflake aplica a las contraseñas (longitud, complejidad, intentos fallidos, historial); se aplican al cambiar/establecer contraseña y al intentar login.  
 - **Authentication Policy / MFA:** Reglas que exigen (o no) un segundo factor de autenticación al iniciar sesión; se aplican en el login.
@@ -474,7 +520,8 @@ snowflake-onboarding/
 ├── README.md
 ├── versions.tf
 ├── scripts/
-│   └── seed_data.sql
+│   ├── seed_data.sql
+│   └── verificar_permisos.sql
 ├── modules/
 │   ├── database/   (main.tf, variables.tf, outputs.tf, versions.tf)
 │   ├── warehouse/ (main.tf, variables.tf, outputs.tf, versions.tf)
@@ -488,7 +535,10 @@ snowflake-onboarding/
 
 - **modules:** Código reutilizable (database, warehouse, security, rbac); cada uno tiene `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf` (required_providers) y comentarios en español.  
 - **environments:** Cada subcarpeta es un “stack” (dev/uat/prod) con su propio `main.tf`, variables y `terraform.tfvars.example`. En UAT y PROD se usa `create_functional_roles_and_users = false` y `attach_password_policy_to_account = false` cuando comparten cuenta con DEV.  
-- **scripts/seed_data.sql:** INSERTs de ejemplo para practicar SQL tras el primer apply.
+- **scripts/seed_data.sql:** INSERTs de ejemplo para practicar SQL tras el primer apply.  
+- **scripts/verificar_permisos.sql:** Comprueba la herencia de roles y el acceso real de cada perfil.
+
+Los archivos `terraform.tfstate` y `terraform.tfvars` **no se versionan**: el estado describe toda la cuenta y puede contener secretos. Para trabajar en equipo, usa un backend remoto con cifrado y bloqueo.
 
 ---
 

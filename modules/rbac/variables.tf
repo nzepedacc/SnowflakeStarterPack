@@ -44,15 +44,24 @@ variable "functional_roles" {
 }
 
 # -----------------------------------------------------------------------------
+# Warehouses que puede usar cada functional role en este ambiente
+# -----------------------------------------------------------------------------
+variable "functional_role_warehouses" {
+  description = "Mapa de functional role -> propósitos de warehouse que puede usar (INGESTION, ANALYTICS, ADMIN)."
+  type        = map(list(string))
+  default     = {}
+}
+
+# -----------------------------------------------------------------------------
 # Usuarios de ejemplo: login_name, functional_role, default_warehouse, comment
 # -----------------------------------------------------------------------------
 variable "users" {
   description = "Lista de usuarios: login_name (ej. U_ANA_GARCIA), default_role (FR_*), default_warehouse (nombre WH_*), comment."
   type = list(object({
-    login_name         = string
-    default_role       = string
-    default_warehouse  = string
-    comment            = string
+    login_name        = string
+    default_role      = string
+    default_warehouse = string
+    comment           = string
   }))
 }
 

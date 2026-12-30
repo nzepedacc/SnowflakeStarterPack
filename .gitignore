@@ -1,0 +1,20 @@
+# Estado de Terraform: describe toda la cuenta y puede contener secretos
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+
+# Variables con credenciales (el .example sí se versiona)
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+
+# Planes guardados y descargas locales
+*.tfplan
+.terraform/
+
+# Llaves
+*.p8
+*.pem
+
+.DS_Store
